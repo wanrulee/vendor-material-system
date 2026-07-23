@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>廠商物料系統 雲端版</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <section class="login-shell" id="loginView">
+    <form class="login-card" id="loginForm">
+      <div class="brand compact">
+        <div class="brand-mark">材</div>
+        <div>
+          <h1>廠商物料系統</h1>
+          <p>雲端同步版</p>
+        </div>
+      </div>
+      <label>Email<input id="loginEmail" type="email" autocomplete="email" required></label>
+      <label>密碼<input id="loginPassword" type="password" autocomplete="current-password" required></label>
+      <button class="primary" type="submit">登入</button>
+      <p class="muted" id="loginMessage">請使用 Supabase 建立的帳號登入。</p>
+    </form>
+  </section>
+
+  <div class="app hidden" id="appShell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">材</div>
+        <div>
+          <h1>廠商物料系統</h1>
+          <p>材料 · 廠商 · 雲端同步</p>
+        </div>
+      </div>
+      <nav class="nav" aria-label="主選單">
+        <button class="nav-item active" data-view="dashboard">總覽</button>
+        <button class="nav-item" data-view="items">材料主檔</button>
+        <button class="nav-item" data-view="suppliers">廠商資料</button>
+        <button class="nav-item" data-view="settings">資料工具</button>
+      </nav>
+      <div class="sidebar-user">
+        <strong id="userEmail"></strong>
+        <span id="userRole"></span>
+        <button class="ghost" id="logoutBtn">登出</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Supabase 雲端版</p>
+          <h2 id="viewTitle">總覽</h2>
+        </div>
+        <div class="top-actions">
+          <button class="ghost" id="refreshBtn">重新整理</button>
+          <button class="primary" id="newItemBtn">新增材料</button>
+        </div>
+      </header>
+
+      <section class="view active" id="dashboardView">
+        <div class="metric-grid">
+          <article class="metric"><span>材料主檔</span><strong id="itemCount">0</strong></article>
+          <article class="metric"><span>廠商數</span><strong id="supplierCount">0</strong></article>
+          <article class="metric"><span>待詢價</span><strong id="pendingPriceCount">0</strong></article>
+        </div>
+        <div class="dashboard-grid">
+          <section class="panel">
+            <div class="panel-head"><h3>工程材料流程</h3></div>
+            <div class="flow-grid">
+              <button data-view-link="items">1. 材料主檔</button>
+              <button data-view-link="suppliers">2. 廠商資料</button>
+              <button data-view-link="settings">3. 資料工具</button>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-head">
+              <h3>近期價格更新</h3>
+              <button class="text-btn" data-view-link="items">查看材料</button>
+            </div>
+            <div class="table-wrap compact">
+              <table>
+                <thead><tr><th>廠商</th><th>品類</th><th>材料名稱</th><th>價格日期</th></tr></thead>
+                <tbody id="recentPriceRows"></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-head">
+              <h3>待詢價材料</h3>
+              <button class="text-btn" data-view-link="items">回填價格</button>
+            </div>
+            <div class="table-wrap compact">
+              <table>
+                <thead><tr><th>品類</th><th>規格</th><th>廠商</th></tr></thead>
+                <tbody id="pendingPreviewRows"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="view" id="itemsView">
+        <div class="toolbar">
+          <input id="itemSearch" type="search" placeholder="搜尋品類、材料名稱、材料編號、規格、備註">
+          <select id="supplierFilter"></select>
+          <select id="categoryFilter"></select>
+          <select id="productFilter"></select>
+          <select id="statusFilter">
+            <option value="">全部狀態</option>
+            <option value="可採購">可採購</option>
+            <option value="待詢價">待詢價</option>
+          </select>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>廠商</th><th>品類</th><th>材料名稱</th><th>材料編號</th><th>規格</th><th>單位</th><th>最新單價</th><th>價格日期</th><th>最高價格</th><th>最高價格日期</th><th>狀態</th><th></th></tr>
+            </thead>
+            <tbody id="itemRows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="view" id="suppliersView">
+        <section class="panel">
+          <h3>廠商聯絡資訊</h3>
+          <div class="form-grid">
+            <label>廠商名稱<input id="supplierName"></label>
+            <label>聯絡人<input id="supplierContact"></label>
+            <label>電話<input id="supplierPhone"></label>
+            <label>傳真<input id="supplierFax"></label>
+            <label>Email<input id="supplierEmail"></label>
+            <label>地址<input id="supplierAddress"></label>
+            <label>付款條件<input id="supplierTerms"></label>
+            <label>交期<input id="supplierLeadTime"></label>
+            <label class="wide-field">備註<input id="supplierNote"></label>
+          </div>
+          <div class="inline-actions"><button class="primary" id="saveSupplierBtn">儲存廠商</button></div>
+        </section>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>廠商</th><th>聯絡人</th><th>電話</th><th>傳真</th><th>Email</th><th>地址</th><th>付款條件</th><th>交期</th><th>備註</th></tr></thead>
+            <tbody id="supplierRows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="view" id="settingsView">
+        <section class="panel">
+          <h3>資料工具</h3>
+          <p class="muted">資料儲存在 Supabase。庫存欄位已保留，但目前先隱藏庫存頁。</p>
+          <div class="tool-buttons">
+            <button class="ghost" id="downloadCsvBtn">匯出材料 CSV</button>
+            <button class="ghost" id="seedDataBtn">匯入目前 962 筆初始資料</button>
+            <label class="file-btn">上傳 Excel 預覽<input id="excelImportInput" type="file" accept=".xlsx,.xls"></label>
+          </div>
+        </section>
+        <section class="panel hidden" id="importPreviewPanel">
+          <div class="panel-head">
+            <h3>Excel 匯入預覽</h3>
+            <button class="primary" id="confirmExcelImportBtn">確認匯入</button>
+          </div>
+          <p class="muted" id="importPreviewSummary"></p>
+          <div class="table-wrap compact">
+            <table>
+              <thead><tr><th>廠商</th><th>品類</th><th>材料名稱</th><th>材料編號</th><th>規格</th><th>單位</th><th>單價</th><th>日期</th></tr></thead>
+              <tbody id="importPreviewRows"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="itemDialog">
+    <form method="dialog" class="modal">
+      <div class="modal-head">
+        <h3 id="itemDialogTitle">新增材料</h3>
+        <button value="cancel" class="icon-btn" aria-label="關閉">×</button>
+      </div>
+      <div class="form-grid">
+        <input id="editItemId" type="hidden">
+        <label>廠商<select id="editSupplier"></select></label>
+        <label id="customSupplierField">新增廠商<input id="editSupplierCustom"></label>
+        <label>品類<select id="editCategory"></select></label>
+        <label id="customCategoryField">新品類<input id="editCategoryCustom"></label>
+        <label>材料名稱<select id="editProduct"></select></label>
+        <label id="customProductField">新材料名稱<input id="editProductCustom"></label>
+        <label>材料編號<input id="editMaterialCode"></label>
+        <label class="wide">規格<input id="editSpec"></label>
+        <label>單位<input id="editUnit"></label>
+        <label>最新單價<input id="editPrice" type="number" min="0" step="0.0001"></label>
+        <label>最高價格<input id="editHighestPrice" type="number" min="0" step="0.0001"></label>
+        <label>價格日期<input id="editDate" placeholder="例如：2026-07-08、2026-07、2026"></label>
+        <label>最高價格日期<input id="editHighestDate" placeholder="例如：2026-07-08、2026-07、2026"></label>
+        <label class="wide">備註<textarea id="editNote"></textarea></label>
+      </div>
+      <menu>
+        <button id="deleteItemBtn" type="button" class="danger">刪除材料</button>
+        <button value="cancel" class="ghost">取消</button>
+        <button id="saveItemBtn" type="button" class="primary">儲存</button>
+      </menu>
+    </form>
+  </dialog>
+  <datalist id="itemOptions"></datalist>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
