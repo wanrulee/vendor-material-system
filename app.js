@@ -103,26 +103,51 @@ async function loadProfile() {
 }
 
 async function loadCloudData() {
-  const previousOrder = new Map(state.items.map((item, index) => [item.id, index]));
   const [materialsResult, suppliersResult] = await Promise.all([
-    db.from("materials").select("*").order("supplier_name").order("category").order("product"),
+    db.from("materials").select("*").order("supplier_name").order("category").order("product").order("item_code"),
     db.from("suppliers").select("*").order("name"),
   ]);
   if (materialsResult.error) throwError(materialsResult.error);
   if (suppliersResult.error) throwError(suppliersResult.error);
-  state.items = materialsResult.data.map(fromDbMaterial);
-  if (previousOrder.size) {
-    state.items = state.items
-      .map((item, index) => ({ item, index }))
-      .sort((a, b) => {
-        const aOrder = previousOrder.has(a.item.id) ? previousOrder.get(a.item.id) : Number.MAX_SAFE_INTEGER + a.index;
-        const bOrder = previousOrder.has(b.item.id) ? previousOrder.get(b.item.id) : Number.MAX_SAFE_INTEGER + b.index;
-        return aOrder - bOrder;
-      })
-      .map((entry) => entry.item);
-  }
+  state.items = materialsResult.data.map(fromDbMaterial).sort(compareImportedOrder);
   state.suppliers = suppliersResult.data.map(fromDbSupplier);
   refreshAll();
+}
+
+function compareImportedOrder(a, b) {
+  return compareText(a.supplier, b.supplier)
+    || compareText(a.category, b.category)
+    || compareText(a.product, b.product)
+    || compareSortOrder(a.sortOrder, b.sortOrder)
+    || compareItemCode(a.itemCode, b.itemCode)
+    || compareText(a.spec, b.spec);
+}
+
+function compareText(a, b) {
+  return String(a || "").localeCompare(String(b || ""), "zh-Hant", { numeric: true, sensitivity: "base" });
+}
+
+function compareItemCode(a, b) {
+  const left = itemCodeParts(a);
+  const right = itemCodeParts(b);
+  if (left.hasCode !== right.hasCode) return left.hasCode ? -1 : 1;
+  return compareText(left.prefix, right.prefix) || left.number - right.number || compareText(a, b);
+}
+
+function compareSortOrder(a, b) {
+  const left = Number.isFinite(Number(a)) ? Number(a) : Number.MAX_SAFE_INTEGER;
+  const right = Number.isFinite(Number(b)) ? Number(b) : Number.MAX_SAFE_INTEGER;
+  return left - right;
+}
+
+function itemCodeParts(value) {
+  const text = String(value || "");
+  const match = text.match(/^(.+?)-(\d+)$/);
+  return {
+    hasCode: Boolean(match),
+    prefix: match ? match[1] : text,
+    number: match ? Number(match[2]) : Number.MAX_SAFE_INTEGER,
+  };
 }
 
 function switchView(view) {
@@ -216,16 +241,74 @@ function getFilteredItems() {
 }
 
 function renderItems() {
-  $("itemRows").innerHTML = getFilteredItems().map((i) => `
+  const canSort = canManualSort();
+  $("itemRows").innerHTML = getFilteredItems().map((i, index, list) => `
     <tr>
       <td>${esc(i.supplier)}</td><td>${esc(i.category)}</td><td>${esc(i.product)}</td><td>${esc(i.materialCode)}</td><td>${esc(i.spec)}</td><td>${esc(i.unit)}</td>
-      <td class="number">${i.latestPrice === "" ? "" : money(i.latestPrice)}</td><td>${esc(i.sourceDate)}</td>
-      <td class="number">${i.highestPrice === "" ? "" : money(i.highestPrice)}</td><td>${esc(i.highestPriceDate)}</td>
+      <td class="price-cell">${priceValue(i.latestPrice)}</td><td>${esc(i.sourceDate)}</td>
+      <td class="price-cell">${priceValue(i.highestPrice)}</td><td>${esc(i.highestPriceDate)}</td>
       <td>${statusBadge(i.priceStatus)}</td>
-      <td><div class="row-actions"><button class="small-btn" data-edit="${i.id}">編輯</button></div></td>
+      <td><div class="row-actions">
+        ${canSort ? `<button class="small-btn icon-btn" data-move="${i.id}" data-direction="-1" ${index === 0 ? "disabled" : ""} title="上移">↑</button><button class="small-btn icon-btn" data-move="${i.id}" data-direction="1" ${index === list.length - 1 ? "disabled" : ""} title="下移">↓</button>` : ""}
+        <button class="small-btn" data-edit="${i.id}">編輯</button>
+      </div></td>
     </tr>
   `).join("");
   document.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openItemDialog(b.dataset.edit)));
+  document.querySelectorAll("[data-move]").forEach((b) => b.addEventListener("click", () => moveItemOrder(b.dataset.move, Number(b.dataset.direction))));
+}
+
+function canManualSort() {
+  return Boolean($("supplierFilter").value && $("categoryFilter").value && $("productFilter").value && !$("itemSearch").value.trim() && !$("statusFilter").value);
+}
+
+async function moveItemOrder(itemId, direction) {
+  if (!canManualSort()) return;
+  const list = getFilteredItems();
+  const index = list.findIndex((item) => item.id === itemId);
+  const targetIndex = index + direction;
+  if (index < 0 || targetIndex < 0 || targetIndex >= list.length) return;
+  const ordered = normalizeSortOrders(list);
+  const item = ordered[index];
+  const target = ordered[targetIndex];
+  const itemOrder = item.sortOrder;
+  item.sortOrder = target.sortOrder;
+  target.sortOrder = itemOrder;
+  const [itemResult, targetResult] = await Promise.all([
+    db.from("materials").update({ sort_order: item.sortOrder }).eq("id", item.id),
+    db.from("materials").update({ sort_order: target.sortOrder }).eq("id", target.id),
+  ]);
+  if (itemResult.error) return throwError(itemResult.error);
+  if (targetResult.error) return throwError(targetResult.error);
+  state.items = state.items.map((row) => {
+    if (row.id === item.id) return { ...row, sortOrder: item.sortOrder };
+    if (row.id === target.id) return { ...row, sortOrder: target.sortOrder };
+    return row;
+  }).sort(compareImportedOrder);
+  renderItems();
+}
+
+function normalizeSortOrders(list) {
+  return list.map((item, index) => ({
+    ...item,
+    sortOrder: Number.isFinite(Number(item.sortOrder)) ? Number(item.sortOrder) : sortOrderFromItemCode(item.itemCode, index),
+  }));
+}
+
+function sortOrderFromItemCode(itemCode, fallbackIndex) {
+  const parts = itemCodeParts(itemCode);
+  return parts.hasCode ? parts.number : fallbackIndex + 1;
+}
+
+function nextSortOrder(supplier, category, product) {
+  const group = state.items.filter((item) => item.supplier === supplier && item.category === category && item.product === product);
+  const maxOrder = group.reduce((max, item, index) => Math.max(max, Number.isFinite(Number(item.sortOrder)) ? Number(item.sortOrder) : sortOrderFromItemCode(item.itemCode, index)), 0);
+  return maxOrder + 1;
+}
+
+function priceValue(value) {
+  if (value === "" || value == null) return "";
+  return `<span class="price-display"><span class="money-icon">$</span><span>${money(value)}</span></span>`;
 }
 
 function renderSuppliers() {
@@ -239,7 +322,7 @@ function openItemDialog(itemId = null) {
   editingItemId = itemId;
   const item = itemId ? itemById(itemId) : {
     id: "", supplier: supplierNames()[0] || "", category: "", product: "", materialCode: "", spec: "", unit: "PC",
-    latestPrice: "", highestPrice: "", highestPriceDate: "", sourceDate: today, note: "",
+    latestPrice: "", highestPrice: "", highestPriceDate: "", sourceDate: today, note: "", sortOrder: "",
   };
   $("itemDialogTitle").textContent = itemId ? "編輯材料" : "新增材料";
   $("editItemId").value = item.id || "";
@@ -277,6 +360,7 @@ async function saveItemFromDialog(event) {
     source_date: $("editDate").value.trim(),
     note: $("editNote").value.trim(),
     hidden_stock: true,
+    sort_order: oldItem?.sortOrder ?? nextSortOrder(selectedSupplierName(), selectedCategoryName(), selectedProductName()),
   };
   ensureSupplierRecord(item.supplier_name);
   let result;
@@ -365,13 +449,13 @@ async function previewExcelImport(event) {
   $("importPreviewPanel").classList.remove("hidden");
   $("importPreviewSummary").textContent = `讀取 ${sheetName}，共 ${pendingImportRows.length} 筆。下方只顯示前 20 筆，確認後才匯入。`;
   $("importPreviewRows").innerHTML = pendingImportRows.slice(0, 20).map((i) => `
-    <tr><td>${esc(i.supplier)}</td><td>${esc(i.category)}</td><td>${esc(i.product)}</td><td>${esc(i.materialCode)}</td><td>${esc(i.spec)}</td><td>${esc(i.unit)}</td><td>${esc(i.latestPrice)}</td><td>${esc(i.sourceDate)}</td></tr>
+    <tr><td>${esc(i.supplier)}</td><td>${esc(i.category)}</td><td>${esc(i.product)}</td><td>${esc(i.materialCode)}</td><td>${esc(i.spec)}</td><td>${esc(i.unit)}</td><td class="price-cell">${priceValue(i.latestPrice)}</td><td>${esc(i.sourceDate)}</td></tr>
   `).join("") || emptyRow(8);
 }
 
 async function confirmExcelImport() {
   if (!pendingImportRows.length) return;
-  const rows = pendingImportRows.map((row) => toDbMaterial({ ...row, id: "" }));
+  const rows = pendingImportRows.map((row, index) => toDbMaterial({ ...row, id: "", sortOrder: row.sortOrder || index + 1 }));
   const supplierRows = supplierDefaults(pendingImportRows).map(toDbSupplier);
   for (const batch of chunks(supplierRows, 100)) {
     const { error } = await db.from("suppliers").upsert(batch, { onConflict: "name" });
@@ -405,6 +489,7 @@ function fromDbMaterial(row) {
     note: row.note || "",
     stock: row.stock ?? 0,
     location: row.location || "",
+    sortOrder: row.sort_order ?? "",
   };
 }
 
@@ -426,6 +511,7 @@ function toDbMaterial(item) {
     stock: Number(item.stock || 0),
     note: item.note || "",
     hidden_stock: true,
+    sort_order: item.sortOrder === "" || item.sortOrder == null ? null : Number(item.sortOrder),
   };
 }
 
@@ -499,6 +585,7 @@ function normalizeSeedItem(item) {
     note: item.note || "",
     stock: item.stock || 0,
     location: item.location || "",
+    sortOrder: item.sortOrder ?? sortOrderFromItemCode(item.itemId || item.itemCode, 0),
   };
 }
 
